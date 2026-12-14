@@ -5,6 +5,8 @@ import '../providers/ai_chat_notifier.dart';
 import '../providers/campus_providers.dart';
 import '../widgets/chat_bubble.dart';
 import '../providers/campus_detection_provider.dart';
+import '../../../favorites/presentation/screens/favorites_screen.dart';
+import '../../../search_history/presentation/screens/search_history_screen.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key});
@@ -78,6 +80,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       appBar: AppBar(
         title: const Text('Punto Exacto'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.favorite),
+            tooltip: 'Mis Favoritos',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => const FavoritesScreen(),
+                ),
+              );
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.history),
+            tooltip: 'Historial de Búsqueda',
+            onPressed: () async {
+              final repeatedSearch = await Navigator.of(context).push<String>(
+                MaterialPageRoute(
+                  builder: (context) => const SearchHistoryScreen(),
+                ),
+              );
+
+              if (repeatedSearch != null && repeatedSearch.isNotEmpty) {
+                ref
+                    .read(aiChatNotifierProvider.notifier)
+                    .sendMessage(repeatedSearch);
+                _scrollToBottom();
+              }
+            },
+          ),
           Consumer(
             builder: (context, ref, _) {
               final detection = ref.watch(campusDetectionProvider);

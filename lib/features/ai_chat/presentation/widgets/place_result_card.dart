@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/models/place_model.dart';
 import '../../../directions/presentation/screens/navigation_screen.dart';
+import '../../../favorites/presentation/providers/favorites_notifier.dart';
 
-class PlaceResultCard extends StatelessWidget {
+class PlaceResultCard extends ConsumerWidget {
   final PlaceModel place;
 
   const PlaceResultCard({super.key, required this.place});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final favoritesState = ref.watch(favoritesNotifierProvider);
+    final isFavorite = favoritesState.isFavorite(place.id);
+
     return Card(
       elevation: 1,
       child: Padding(
@@ -25,6 +30,19 @@ class PlaceResultCard extends StatelessWidget {
                   child: Text(
                     place.name,
                     style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    ref
+                        .read(favoritesNotifierProvider.notifier)
+                        .toggleFavorite(place.id);
+                  },
+                  icon: Icon(
+                    isFavorite ? Icons.favorite : Icons.favorite_border,
+                    color: isFavorite ? Colors.redAccent : null,
+                    size: 22,
                   ),
                 ),
               ],

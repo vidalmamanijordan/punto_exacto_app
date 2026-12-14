@@ -4,6 +4,7 @@ import '../../../../core/network/api_exception.dart';
 import '../../data/models/chat_message.dart';
 import 'ai_chat_providers.dart';
 import 'ai_chat_state.dart';
+import '../../../search_history/presentation/providers/search_history_notifier.dart';
 
 class AiChatNotifier extends Notifier<AiChatState> {
   @override
@@ -49,6 +50,10 @@ class AiChatNotifier extends Notifier<AiChatState> {
         messages: [...state.messages, assistantMessage],
         isLoading: false,
       );
+
+      ref
+          .read(searchHistoryNotifierProvider.notifier)
+          .logSearch(searchText: trimmed, placeId: response.data.place?.id);
     } on ApiException catch (e) {
       state = state.copyWith(isLoading: false, errorMessage: e.message);
     }

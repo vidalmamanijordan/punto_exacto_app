@@ -11,6 +11,7 @@ import '../providers/navigation_notifier.dart';
 import '../providers/navigation_state.dart';
 import '../widgets/navigation_steps_panel.dart';
 import '../widgets/user_location_marker.dart';
+import '../../../ratings/presentation/widgets/rating_dialog.dart';
 
 /// Zoom predeterminado para navegación a pie.
 const double _kNavZoom = 18.0;
@@ -161,6 +162,20 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('¡Has llegado a ${widget.placeName}!')),
         );
+
+        // Pequeña pausa antes de mostrar el diálogo, para que
+        // el usuario alcance a ver el SnackBar de "llegaste"
+        // antes de que aparezca la hoja de calificación encima.
+        Future.delayed(const Duration(milliseconds: 800), () {
+          if (!context.mounted) return;
+
+          showRatingDialog(
+            context: context,
+            ref: ref,
+            placeId: next.route!.place.id,
+            placeName: widget.placeName,
+          );
+        });
       }
 
       if (next.status == NavigationStatus.error &&
