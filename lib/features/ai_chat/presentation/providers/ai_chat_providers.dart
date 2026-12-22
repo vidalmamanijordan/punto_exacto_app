@@ -4,10 +4,11 @@ import '../../../../core/network/api_client.dart';
 import '../../data/datasources/ai_chat_remote_datasource.dart';
 import '../../data/repositories/ai_chat_repository_impl.dart';
 import '../../domain/repositories/ai_chat_repository.dart';
+import '../../../../core/auth/auth_providers.dart';
 
 /// Una sola instancia de ApiClient para toda la app.
 final apiClientProvider = Provider<ApiClient>((ref) {
-  return ApiClient();
+  return ApiClient(tokenStorage: ref.watch(tokenStorageProvider));
 });
 
 final aiChatRemoteDataSourceProvider = Provider<AiChatRemoteDataSource>((ref) {

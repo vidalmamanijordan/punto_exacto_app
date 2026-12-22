@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
+import '../auth/token_storage.dart';
 import '../config/app_config.dart';
 import 'api_exception.dart';
 
@@ -10,7 +11,7 @@ import 'api_exception.dart';
 class ApiClient {
   late final Dio _dio;
 
-  ApiClient() {
+  ApiClient({TokenStorage? tokenStorage}) {
     _dio = Dio(
       BaseOptions(
         baseUrl: AppConfig.apiBaseUrl,
@@ -28,6 +29,36 @@ class ApiClient {
     if (kDebugMode) {
       _dio.interceptors.add(
         LogInterceptor(requestBody: true, responseBody: true),
+      );
+    }
+
+    // Sesión: si hay token guardado, se adjunta a cada petición.
+    // Va después del log para que el token no se imprima en consola.
+    if (tokenStorage != null) {
+      _dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) async {
+            final token = await tokenStorage.read();
+
+            if (token != null && token.isNotEmpty) {
+              options.headers['Authorization'] = 'Bearer $token';
+            }
+
+            handler.next(options);
+          },
+          onError: (error, handler) async {
+            // 401 en una petición que llevaba token: la sesión ya no es válida.
+            final hadToken = error.requestOptions.headers.containsKey(
+              'Authorization',
+            );
+
+            if (error.response?.statusCode == 401 && hadToken) {
+              await tokenStorage.clear();
+            }
+
+            handler.next(error);
+          },
+        ),
       );
     }
   }
