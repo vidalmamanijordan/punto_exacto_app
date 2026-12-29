@@ -8,7 +8,19 @@ class AiChatRepositoryImpl implements AiChatRepository {
   AiChatRepositoryImpl(this._remoteDataSource);
 
   @override
-  Future<ChatResponse> sendMessage({required String message, int? campusId}) {
-    return _remoteDataSource.sendMessage(message: message, campusId: campusId);
+  Future<ChatResponse> sendMessage({
+    required String message,
+    int? campusId,
+    String? deviceId,
+    String? sessionId,
+    String? clientMessageId,
+  }) {
+    return _remoteDataSource.sendMessage(
+      message: message,
+      campusId: campusId,
+      deviceId: deviceId,
+      sessionId: sessionId,
+      clientMessageId: clientMessageId,
+    );
   }
 }

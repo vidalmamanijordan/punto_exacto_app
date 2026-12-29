@@ -11,6 +11,7 @@ _ChatResponse _$ChatResponseFromJson(Map<String, dynamic> json) =>
       success: json['success'] as bool,
       message: json['message'] as String,
       data: ChatResponseData.fromJson(json['data'] as Map<String, dynamic>),
+      sessionId: json['session_id'] as String?,
     );
 
 Map<String, dynamic> _$ChatResponseToJson(_ChatResponse instance) =>
@@ -18,6 +19,7 @@ Map<String, dynamic> _$ChatResponseToJson(_ChatResponse instance) =>
       'success': instance.success,
       'message': instance.message,
       'data': instance.data,
+      'session_id': instance.sessionId,
     };
 
 _ChatResponseData _$ChatResponseDataFromJson(Map<String, dynamic> json) =>
@@ -38,6 +40,9 @@ _ChatResponseData _$ChatResponseDataFromJson(Map<String, dynamic> json) =>
               .toList() ??
           const [],
       intent: json['intent'] as String,
+      support: json['support'] == null
+          ? null
+          : SupportInfo.fromJson(json['support'] as Map<String, dynamic>),
     );
 
 Map<String, dynamic> _$ChatResponseDataToJson(_ChatResponseData instance) =>
@@ -46,4 +51,5 @@ Map<String, dynamic> _$ChatResponseDataToJson(_ChatResponseData instance) =>
       'faqs': instance.faqs,
       'knowledge_base': instance.knowledgeBase,
       'intent': instance.intent,
+      'support': instance.support,
     };

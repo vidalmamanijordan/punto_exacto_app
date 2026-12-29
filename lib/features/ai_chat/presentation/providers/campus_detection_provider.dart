@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/config/app_config.dart';
 import '../../../../core/location/location_service.dart';
 import '../../../../core/utils/geo_utils.dart';
 import '../../data/models/campus_model.dart';
@@ -28,17 +29,31 @@ final campusDetectionProvider = FutureProvider<CampusDetectionState>((
   ref,
 ) async {
   final locationService = ref.watch(locationServiceProvider);
-  final campuses = await ref.watch(campusListProvider.future);
+
+  // Lanzar ambas operaciones en paralelo para reducir el tiempo total.
+  final campusFuture = ref.watch(campusListProvider.future);
+  final locationFuture = locationService.getCurrentLocation();
+
+  final campuses = await campusFuture;
 
   if (campuses.isEmpty) {
     return CampusDetectionFailed('No hay campus registrados.');
   }
 
-  final result = await locationService.getCurrentLocation();
+  final result = await locationFuture;
 
   switch (result) {
     case LocationSuccess(:final latitude, :final longitude):
-      final nearest = _findNearestCampus(campuses, latitude, longitude);
+      final (nearest, distance) = _findNearestCampus(
+        campuses,
+        latitude,
+        longitude,
+      );
+      if (distance > AppConfig.maxCampusRadiusMeters) {
+        return CampusDetectionFailed(
+          'No estás cerca de ningún campus (${distance.toStringAsFixed(0)} m).',
+        );
+      }
       return CampusDetectionSuccess(nearest);
 
     case LocationDenied():
@@ -52,7 +67,8 @@ final campusDetectionProvider = FutureProvider<CampusDetectionState>((
   }
 });
 
-CampusModel _findNearestCampus(
+/// Retorna el campus más cercano junto con la distancia en metros.
+(CampusModel, double) _findNearestCampus(
   List<CampusModel> campuses,
   double latitude,
   double longitude,
@@ -79,5 +95,5 @@ CampusModel _findNearestCampus(
     }
   }
 
-  return nearest;
+  return (nearest, shortestDistance);
 }

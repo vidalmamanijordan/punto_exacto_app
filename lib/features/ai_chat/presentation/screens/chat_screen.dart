@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../support/presentation/screens/my_requests_screen.dart';
+import '../../../auth/presentation/providers/auth_notifier.dart';
 import '../providers/ai_chat_notifier.dart';
 import '../providers/campus_providers.dart';
 import '../widgets/chat_bubble.dart';
@@ -13,6 +15,74 @@ class ChatScreen extends ConsumerStatefulWidget {
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
+}
+
+/// Botón de sesión: "Iniciar sesión" si no hay cuenta, o menú de la cuenta.
+class _AuthAction extends ConsumerWidget {
+  const _AuthAction();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(authNotifierProvider);
+
+    if (auth.isLoading) {
+      return const Padding(
+        padding: EdgeInsets.all(12),
+        child: SizedBox(
+          width: 20,
+          height: 20,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+
+    if (!auth.isSignedIn) {
+      return IconButton(
+        icon: const Icon(Icons.login),
+        tooltip: 'Iniciar sesión',
+        onPressed: () => ref.read(authNotifierProvider.notifier).signIn(),
+      );
+    }
+
+    final member = auth.member;
+    final name = member?.name ?? '';
+    final initial = name.isNotEmpty ? name[0].toUpperCase() : '?';
+
+    return PopupMenuButton<String>(
+      tooltip: 'Mi cuenta',
+      icon: CircleAvatar(radius: 14, child: Text(initial)),
+      onSelected: (value) {
+        if (value == 'requests') {
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const MyRequestsScreen()));
+        } else if (value == 'logout') {
+          ref.read(authNotifierProvider.notifier).signOut();
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem<String>(
+          enabled: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
+              Text(member?.email ?? '', style: const TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(),
+        const PopupMenuItem<String>(
+          value: 'requests',
+          child: Text('Mis solicitudes'),
+        ),
+        const PopupMenuItem<String>(
+          value: 'logout',
+          child: Text('Cerrar sesión'),
+        ),
+      ],
+    );
+  }
 }
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
@@ -76,10 +146,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       });
     });
 
+    // Si el inicio de sesión falla, avisa con un SnackBar.
+    ref.listen(authNotifierProvider, (previous, next) {
+      if (next.error != null && next.error != previous?.error) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(next.error!)));
+      }
+    });
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Punto Exacto'),
         actions: [
+          const _AuthAction(),
           IconButton(
             icon: const Icon(Icons.favorite),
             tooltip: 'Mis Favoritos',
@@ -91,6 +170,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               );
             },
           ),
+
           IconButton(
             icon: const Icon(Icons.history),
             tooltip: 'Historial de Búsqueda',
@@ -194,7 +274,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     itemCount: chatState.messages.length,
                     itemBuilder: (context, index) {
-                      return ChatBubble(message: chatState.messages[index]);
+                      return ChatBubble(
+                        message: chatState.messages[index],
+                        isLatest: index == chatState.messages.length - 1,
+                      );
                     },
                   ),
           ),

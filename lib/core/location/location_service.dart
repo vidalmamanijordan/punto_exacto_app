@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:geolocator/geolocator.dart';
+
+import '../config/app_config.dart';
 
 /// Resultado de intentar obtener la ubicación del usuario.
 sealed class LocationResult {}
@@ -41,11 +45,15 @@ class LocationService {
     try {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.medium,
+          accuracy: LocationAccuracy.high,
         ),
-      );
+      ).timeout(AppConfig.locationTimeout);
 
       return LocationSuccess(position.latitude, position.longitude);
+    } on TimeoutException {
+      return LocationError(
+        'Tiempo de espera agotado. Verifica que el GPS esté activo.',
+      );
     } catch (e) {
       return LocationError('No se pudo obtener tu ubicación.');
     }

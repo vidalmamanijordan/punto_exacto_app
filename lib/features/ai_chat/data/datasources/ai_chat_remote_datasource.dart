@@ -1,3 +1,4 @@
+import '../../../../core/config/app_config.dart';
 import '../../../../core/network/api_client.dart';
 
 import 'package:dio/dio.dart';
@@ -14,11 +15,21 @@ class AiChatRemoteDataSource {
   Future<ChatResponse> sendMessage({
     required String message,
     int? campusId,
+    String? deviceId,
+    String? sessionId,
+    String? clientMessageId,
   }) async {
     try {
       final response = await _apiClient.dio.post(
         '/ai/chat',
-        data: {'message': message, if (campusId != null) 'campus_id': campusId},
+        data: {
+          'message': message,
+          'campus_id': ?campusId,
+          'device_id': ?deviceId,
+          'session_id': ?sessionId,
+          'client_message_id': ?clientMessageId,
+        },
+        options: Options(receiveTimeout: AppConfig.chatReceiveTimeout),
       );
 
       return ChatResponse.fromJson(response.data as Map<String, dynamic>);
