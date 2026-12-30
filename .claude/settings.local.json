@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(..fvmflutter_sdkbinflutter.bat analyze:*)",
+      "Bash(./.fvm/flutter_sdk/bin/flutter.bat analyze:*)",
+      "Bash(./.fvm/flutter_sdk/bin/flutter.bat test:*)",
+      "Bash(.fvm/flutter_sdk/bin/flutter analyze:*)",
+      "Bash(.fvm/flutter_sdk/bin/flutter test:*)",
+      "Bash(powershell.exe -Command \"\n\\\\$adb = \\\\\"\\\\$env:LOCALAPPDATA\\\\Android\\\\Sdk\\\\platform-tools\\\\adb.exe\\\\\"\nif \\(Test-Path \\\\$adb\\) { Write-Host 'adb found'; \\\\$adb } else { Write-Host 'not found at default path'; Get-Command adb -ErrorAction SilentlyContinue }\n\")",
+      "Bash(powershell.exe -Command \"\n\\\\$adb = 'D:\\\\Android\\\\sdk\\\\platform-tools\\\\adb.exe'\n& \\\\$adb devices\n\")",
+      "Bash(powershell.exe -Command \"\n\\\\$adb = 'D:\\\\Android\\\\sdk\\\\platform-tools\\\\adb.exe'\nNew-Item -ItemType Directory -Force 'D:\\\\Projects\\\\Flutter\\\\punto_exacto_app\\\\build\\\\ui_check' | Out-Null\n& \\\\$adb shell screencap -p /sdcard/punto_ui.png\n& \\\\$adb pull /sdcard/punto_ui.png 'D:\\\\Projects\\\\Flutter\\\\punto_exacto_app\\\\build\\\\ui_check\\\\captura_01_inicio.png'\n& \\\\$adb shell rm /sdcard/punto_ui.png\nWrite-Host 'done'\n\")",
+      "Bash(flutter analyze:*)",
+      "Bash(flutter test:*)",
+      "Bash(\"D:\\\\Android\\\\sdk\\\\platform-tools\\\\adb.exe\" -s AKCLUT5110003817 shell screencap -p /sdcard/screen.png)",
+      "Bash(\"D:\\\\Android\\\\sdk\\\\platform-tools\\\\adb.exe\" -s AKCLUT5110003817 pull /sdcard/screen.png \"D:\\\\Projects\\\\Flutter\\\\punto_exacto_app\\\\screen.png\")",
+      "Bash(\"D:\\\\Android\\\\sdk\\\\platform-tools\\\\adb.exe\" -s AKCLUT5110003817 exec-out screencap -p)",
+      "Bash(\"D:\\\\Projects\\\\Flutter\\\\punto_exacto_app\\\\screen.png\")",
+      "Bash(flutter run:*)",
+      "Bash(\"D:\\\\Android\\\\sdk\\\\platform-tools\\\\adb.exe\" -s AKCLUT5110003817 shell screencap -p /sdcard/punto_ui.png)",
+      "Bash(\"D:\\\\Android\\\\sdk\\\\platform-tools\\\\adb.exe\" -s AKCLUT5110003817 pull /sdcard/punto_ui.png \"D:\\\\Projects\\\\Flutter\\\\punto_exacto_app\\\\build\\\\ui_check\\\\captura.png\")",
+      "Bash(\"D:\\\\Android\\\\sdk\\\\platform-tools\\\\adb.exe\" -s AKCLUT5110003817 shell rm /sdcard/punto_ui.png)",
+      "Bash(\"D:\\\\Projects\\\\Flutter\\\\punto_exacto_app\\\\build\\\\ui_check\\\\captura.png\")",
+      "Bash(dart analyze:*)",
+      "Bash(git:*)"
+    ]
+  }
+}

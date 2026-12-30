@@ -1,10 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/utils/date_time_format.dart';
+import '../../../../core/widgets/punto/brand.dart';
+import '../../../../core/widgets/punto/lists.dart';
+import '../../../../core/widgets/punto/punto_icons.dart';
+import '../../../../core/widgets/punto/requests.dart';
 import '../providers/my_requests_notifier.dart';
-import '../widgets/request_status_chip.dart';
 import 'my_request_detail_screen.dart';
+
+String _fmtDate(DateTime value) {
+  const months = [
+    'ene', 'feb', 'mar', 'abr', 'may', 'jun',
+    'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+  ];
+  final d = value.toLocal();
+  final now = DateTime.now();
+  final mon = months[d.month - 1];
+  if (d.year == now.year) {
+    final hh = d.hour.toString().padLeft(2, '0');
+    final mm = d.minute.toString().padLeft(2, '0');
+    return '${d.day} $mon, $hh:$mm';
+  }
+  return '${d.day} $mon ${d.year}';
+}
 
 class MyRequestsScreen extends ConsumerWidget {
   const MyRequestsScreen({super.key});
@@ -13,22 +31,28 @@ class MyRequestsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(myRequestsNotifierProvider);
 
-    // Si falla una recarga con la lista ya visible, avisa sin taparla.
     ref.listen(myRequestsNotifierProvider, (previous, next) {
       if (next.errorMessage != null &&
           next.errorMessage != previous?.errorMessage &&
           next.items.isNotEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(next.errorMessage!)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(next.errorMessage!)));
       }
     });
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Mis solicitudes')),
-      body: RefreshIndicator(
-        onRefresh: () => ref.read(myRequestsNotifierProvider.notifier).load(),
-        child: _buildBody(context, ref, state),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ScreenHeader(title: 'Mis solicitudes'),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () =>
+                  ref.read(myRequestsNotifierProvider.notifier).load(),
+              child: _buildBody(context, ref, state),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -43,95 +67,79 @@ class MyRequestsScreen extends ConsumerWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(32),
         children: [
-          const Icon(Icons.error_outline, size: 48, color: Colors.grey),
-          const SizedBox(height: 12),
-          Text(state.errorMessage!, textAlign: TextAlign.center),
-          const SizedBox(height: 16),
-          Center(
-            child: FilledButton(
-              onPressed: () =>
-                  ref.read(myRequestsNotifierProvider.notifier).load(),
-              child: const Text('Reintentar'),
-            ),
+          EmptyState(
+            title: 'No se pudieron cargar tus solicitudes',
+            message: state.errorMessage!,
+            actionLabel: 'Reintentar',
+            actionIcon: PuntoIcons.reuse,
+            onAction: () =>
+                ref.read(myRequestsNotifierProvider.notifier).load(),
           ),
         ],
       );
     }
 
     if (state.items.isEmpty) {
-      return ListView(
-        // ListView para que el "pull to refresh" funcione también vacía.
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: const [
-          Padding(
-            padding: EdgeInsets.all(32),
-            child: Column(
-              children: [
-                Icon(Icons.assignment_outlined, size: 48, color: Colors.grey),
-                SizedBox(height: 12),
-                Text(
-                  'Todavía no tienes solicitudes.\n'
-                  'Cuando registres una desde el chat, aparecerá aquí.',
-                  textAlign: TextAlign.center,
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
+      return const _NoItemsState();
     }
 
-    return ListView.builder(
+    return ListView.separated(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       itemCount: state.items.length + (state.hasMore ? 1 : 0),
+      separatorBuilder: (context, index) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
         if (index == state.items.length) {
           return Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(vertical: 12),
             child: Center(
               child: state.isLoadingMore
                   ? const CircularProgressIndicator()
-                  : TextButton(
-                      onPressed: () => ref
-                          .read(myRequestsNotifierProvider.notifier)
-                          .loadMore(),
-                      child: const Text('Cargar más'),
+                  : PlainIconButton(
+                      icon: PuntoIcons.chevronDown,
+                      tooltip: 'Cargar más',
+                      onPressed: () =>
+                          ref.read(myRequestsNotifierProvider.notifier).loadMore(),
                     ),
             ),
           );
         }
 
         final item = state.items[index];
-
-        return Card(
-          child: ListTile(
-            isThreeLine: true,
-            title: Text(item.subject ?? item.type ?? 'Solicitud'),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(item.code),
-                  Text(formatDateTime(item.createdAt)),
-                ],
-              ),
+        return RequestCard(
+          status: item.status,
+          statusLabel: item.statusLabel,
+          date: _fmtDate(item.createdAt),
+          subject: item.subject ?? item.type ?? 'Solicitud',
+          code: item.code,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => MyRequestDetailScreen(code: item.code),
             ),
-            trailing: RequestStatusChip(
-              status: item.status,
-              label: item.statusLabel,
-            ),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => MyRequestDetailScreen(code: item.code),
-                ),
-              );
-            },
           ),
         );
       },
+    );
+  }
+}
+
+class _NoItemsState extends StatelessWidget {
+  const _NoItemsState();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: const [
+        EmptyState(
+          title: 'Aún no tienes solicitudes',
+          message:
+              'Cuando registres una desde el chat, aparecerá aquí.',
+          actionLabel: 'Ir al asistente',
+          actionIcon: PuntoIcons.chat,
+          onAction: null,
+        ),
+      ],
     );
   }
 }

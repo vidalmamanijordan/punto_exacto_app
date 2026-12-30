@@ -26,8 +26,8 @@ void main() {
     // Deja resolver las cargas iniciales (campus, estado de sesión).
     await tester.pump();
 
-    // Confirma que el título de la barra superior aparece,
-    // como prueba mínima de que la app cargó correctamente.
-    expect(find.text('Punto Exacto'), findsOneWidget);
+    // Confirma que la pantalla de inicio cargó correctamente:
+    // la barra inferior siempre es visible al arrancar.
+    expect(find.text('Asistente'), findsOneWidget);
   });
 }

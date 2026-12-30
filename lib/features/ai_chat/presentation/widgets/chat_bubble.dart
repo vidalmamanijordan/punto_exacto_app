@@ -2,107 +2,89 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../support/presentation/widgets/dni_photo_picker.dart';
+import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/punto/brand.dart';
+import '../../../../core/widgets/punto/chat.dart';
+import '../../../../core/widgets/punto/punto_icons.dart';
+import '../../../../core/widgets/punto/punto_text.dart';
 import '../../../auth/presentation/providers/auth_notifier.dart';
-import '../../../support/data/models/support_info.dart';
+import '../../../directions/presentation/screens/navigation_screen.dart';
+import '../../../favorites/presentation/providers/favorites_notifier.dart';
+import '../../../support/presentation/widgets/dni_photo_picker.dart';
 import '../../data/models/chat_message.dart';
 import '../providers/ai_chat_notifier.dart';
-import 'place_result_card.dart';
+import '../providers/campus_providers.dart';
 
 class ChatBubble extends ConsumerWidget {
+  const ChatBubble({
+    super.key,
+    required this.message,
+    this.isLatest = false,
+  });
+
   final ChatMessage message;
 
-  /// true solo para el último mensaje del chat: ahí las opciones del
-  /// soporte están activas; en los anteriores ya no se pueden tocar.
+  /// true solo para el último mensaje: las acciones de soporte están activas.
   final bool isLatest;
-
-  const ChatBubble({super.key, required this.message, this.isLatest = false});
 
   bool get _isUser => message.sender == ChatMessageSender.user;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final place = message.responseData?.place;
     final support = message.responseData?.support;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Column(
-        crossAxisAlignment: _isUser
-            ? CrossAxisAlignment.end
-            : CrossAxisAlignment.start,
+        crossAxisAlignment:
+            _isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
-          Align(
-            alignment: _isUser ? Alignment.centerRight : Alignment.centerLeft,
-            child: Container(
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.of(context).size.width * 0.75,
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: _isUser
-                    ? colorScheme.primary
-                    : colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(18),
-                  topRight: const Radius.circular(18),
-                  bottomLeft: Radius.circular(_isUser ? 18 : 4),
-                  bottomRight: Radius.circular(_isUser ? 4 : 18),
-                ),
-              ),
-              child: Text(
-                message.text,
-                style: TextStyle(
-                  color: _isUser
-                      ? colorScheme.onPrimary
-                      : colorScheme.onSurface,
-                ),
-              ),
-            ),
-          ),
+          // ── Burbuja principal ───────────────────────────────────────────
+          MessageBubble(isUser: _isUser, text: message.text),
 
+          // ── Error al enviar ─────────────────────────────────────────────
           if (_isUser && message.failed)
             Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.error_outline, size: 16, color: colorScheme.error),
-                  const SizedBox(width: 4),
-                  Text(
-                    'No se pudo enviar',
-                    style: TextStyle(fontSize: 12, color: colorScheme.error),
-                  ),
-                  if (isLatest && message.clientMessageId != null)
-                    TextButton(
-                      onPressed: () => ref
-                          .read(aiChatNotifierProvider.notifier)
-                          .retryMessage(message.clientMessageId!),
-                      child: const Text('Reintentar'),
-                    ),
-                ],
-              ),
+              padding: const EdgeInsets.only(top: 6),
+              child: _FailedRow(message: message, isLatest: isLatest),
             ),
-          if (!_isUser && message.responseData != null) ...[
-            if (message.responseData!.place != null)
+
+          // ── Tarjeta de lugar ────────────────────────────────────────────
+          if (!_isUser && place != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: _PlaceCardWidget(place: place),
+            ),
+
+          // ── Acciones de soporte (solo en el último mensaje) ─────────────
+          if (!_isUser && support != null) ...[
+            // Código de solicitud: siempre visible en el historial
+            if (support.incident != null)
               Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: PlaceResultCard(place: message.responseData!.place!),
+                padding: const EdgeInsets.only(top: 10),
+                child: _IncidentCodeButton(code: support.incident!.code),
               ),
-            if (message.responseData!.faqs.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: _FaqList(
-                  faqs: message.responseData!.faqs
-                      .map((f) => f.question)
-                      .toList(),
+
+            if (isLatest) ...[
+              if (support.step == 'login_required')
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: _LoginButton(),
                 ),
-              ),
-            if (support != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: _SupportActions(support: support, isLatest: isLatest),
-              ),
+
+              if (support.step == 'awaiting_photo')
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: _DniCard(),
+                ),
+
+              if (support.options.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: _OptionsWidget(options: support.options),
+                ),
+            ],
           ],
         ],
       ),
@@ -110,181 +92,218 @@ class ChatBubble extends ConsumerWidget {
   }
 }
 
-class _FaqList extends StatelessWidget {
-  final List<String> faqs;
+// ---------------------------------------------------------------------------
+// Fila de error (mensaje fallido)
+// ---------------------------------------------------------------------------
 
-  const _FaqList({required this.faqs});
+class _FailedRow extends ConsumerWidget {
+  const _FailedRow({required this.message, required this.isLatest});
+
+  final ChatMessage message;
+  final bool isLatest;
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: faqs
-          .map(
-            (q) => Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(Icons.help_outline, size: 16),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      q,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.error_outline, size: 15, color: AppColors.danger),
+        const SizedBox(width: 4),
+        Text(
+          'No se pudo enviar',
+          style: puntoText(13, 17, color: AppColors.danger),
+        ),
+        if (isLatest && message.clientMessageId != null) ...[
+          const SizedBox(width: 8),
+          GestureDetector(
+            onTap: () => ref
+                .read(aiChatNotifierProvider.notifier)
+                .retryMessage(message.clientMessageId!),
+            child: Text(
+              'Reintentar',
+              style: puntoText(
+                13,
+                17,
+                color: AppColors.navy,
+                weight: FontWeight.w600,
               ),
             ),
-          )
-          .toList(),
+          ),
+        ],
+      ],
     );
   }
 }
 
-/// Elementos del flujo de soporte: código de la solicitud, botón de
-/// inicio de sesión y opciones de respuesta.
-class _SupportActions extends ConsumerWidget {
-  final SupportInfo support;
-  final bool isLatest;
+// ---------------------------------------------------------------------------
+// Tarjeta de lugar con favorito e iniciar recorrido
+// ---------------------------------------------------------------------------
 
-  const _SupportActions({required this.support, required this.isLatest});
+class _PlaceCardWidget extends ConsumerWidget {
+  const _PlaceCardWidget({required this.place});
+
+  final dynamic place; // PlaceModel
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isFavorite = ref.watch(
+      favoritesNotifierProvider.select((s) => s.isFavorite(place.id as int)),
+    );
+
+    // Campus: tomamos el nombre del campus actualmente seleccionado
+    final campusesAsync = ref.watch(campusListProvider);
+    final selectedId = ref.watch(
+      aiChatNotifierProvider.select((s) => s.selectedCampusId),
+    );
+    final campusName = campusesAsync.maybeWhen(
+      data: (list) {
+        if (selectedId == null || list.isEmpty) return 'UPeU';
+        return list
+            .firstWhere(
+              (c) => c.id == selectedId,
+              orElse: () => list.first,
+            )
+            .name;
+      },
+      orElse: () => 'UPeU',
+    );
+
+    final favoriteBtn = IconButton(
+      tooltip: isFavorite ? 'Quitar de favoritos' : 'Guardar en favoritos',
+      onPressed: () => ref
+          .read(favoritesNotifierProvider.notifier)
+          .toggleFavorite(place.id as int),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+      icon: Icon(
+        isFavorite ? PuntoIcons.heartFill : PuntoIcons.heart,
+        size: 22,
+        color: isFavorite ? const Color(0xFFEF4444) : AppColors.muted,
+      ),
+    );
+
+    return PlaceCard(
+      name: place.name as String,
+      campus: campusName,
+      block: place.building as String?,
+      floor: place.floor as String?,
+      room: place.room as String?,
+      favorite: favoriteBtn,
+      onStart: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => NavigationScreen(
+            placeId: place.id as int,
+            placeName: place.name as String,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Código de solicitud (chip copiable)
+// ---------------------------------------------------------------------------
+
+class _IncidentCodeButton extends StatelessWidget {
+  const _IncidentCodeButton({required this.code});
+
+  final String code;
+
+  @override
+  Widget build(BuildContext context) {
+    return PuntoButton(
+      label: code,
+      icon: PuntoIcons.copy,
+      secondary: true,
+      expand: false,
+      onPressed: () async {
+        await Clipboard.setData(ClipboardData(text: code));
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Código copiado')),
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Botón de inicio de sesión
+// ---------------------------------------------------------------------------
+
+class _LoginButton extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final authLoading = ref.watch(
+      authNotifierProvider.select((a) => a.isLoading),
+    );
+
+    return PuntoButton(
+      label: 'Iniciar sesión con Google',
+      icon: PuntoIcons.user,
+      onPressed: authLoading
+          ? null
+          : () async {
+              final auth = ref.read(authNotifierProvider.notifier);
+              final chat = ref.read(aiChatNotifierProvider.notifier);
+              final ok = await auth.signIn();
+              if (ok) await chat.resendLastUserMessage();
+            },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tarjeta de solicitud de foto DNI
+// ---------------------------------------------------------------------------
+
+class _DniCard extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final chatLoading = ref.watch(
+      aiChatNotifierProvider.select((s) => s.isLoading),
+    );
+
+    return DniRequestCard(
+      onAttach: chatLoading
+          ? null
+          : () async {
+              final chat = ref.read(aiChatNotifierProvider.notifier);
+              final path = await pickDniPhoto(context);
+              if (path != null) await chat.sendDniPhoto(path);
+            },
+      onCancel: chatLoading
+          ? null
+          : () => ref
+              .read(aiChatNotifierProvider.notifier)
+              .sendMessage('cancelar'),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Opciones de respuesta
+// ---------------------------------------------------------------------------
+
+class _OptionsWidget extends ConsumerWidget {
+  const _OptionsWidget({required this.options});
+
+  final List<String> options;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final chatLoading = ref.watch(
       aiChatNotifierProvider.select((s) => s.isLoading),
     );
-    final authLoading = ref.watch(
-      authNotifierProvider.select((a) => a.isLoading),
-    );
 
-    final children = <Widget>[];
-
-    // Código de la solicitud (se conserva visible en el historial del chat).
-    if (support.incident != null) {
-      children.add(_IncidentCodeChip(code: support.incident!.code));
-    }
-
-    // El trámite exige identidad: botón para iniciar sesión.
-    if (isLatest && support.step == 'login_required') {
-      children.add(
-        FilledButton.icon(
-          icon: const Icon(Icons.login),
-          label: const Text('Iniciar sesión con Google'),
-          onPressed: authLoading
-              ? null
-              : () async {
-                  // Se toman antes del await para no usar ref después.
-                  final auth = ref.read(authNotifierProvider.notifier);
-                  final chat = ref.read(aiChatNotifierProvider.notifier);
-
-                  final ok = await auth.signIn();
-                  if (ok) {
-                    // Con la sesión iniciada se repite lo que pidió.
-                    await chat.resendLastUserMessage();
-                  }
-                },
-        ),
-      );
-    }
-
-    // El flujo espera la foto del DNI: botón para tomarla o elegirla.
-    if (isLatest && support.step == 'awaiting_photo') {
-      children.add(
-        FilledButton.icon(
-          icon: const Icon(Icons.photo_camera),
-          label: const Text('Adjuntar foto de DNI'),
-          onPressed: chatLoading
-              ? null
-              : () async {
-                  final chat = ref.read(aiChatNotifierProvider.notifier);
-                  final path = await pickDniPhoto(context);
-
-                  if (path != null) {
-                    await chat.sendDniPhoto(path);
-                  }
-                },
-        ),
-      );
-    }
-
-    // Opciones de respuesta como botones.
-    if (isLatest && support.options.isNotEmpty) {
-      children.add(
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: support.options
-              .map(
-                (option) => OutlinedButton(
-                  onPressed: chatLoading
-                      ? null
-                      : () => ref
-                            .read(aiChatNotifierProvider.notifier)
-                            .sendMessage(option, fromOption: true),
-                  child: Text(option),
-                ),
-              )
-              .toList(),
-        ),
-      );
-    }
-
-    if (children.isEmpty) return const SizedBox.shrink();
-
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxWidth: MediaQuery.of(context).size.width * 0.85,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(height: 6),
-            children[i],
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _IncidentCodeChip extends StatelessWidget {
-  final String code;
-
-  const _IncidentCodeChip({required this.code});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: () async {
-        await Clipboard.setData(ClipboardData(text: code));
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Código copiado')));
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          border: Border.all(color: colorScheme.outline),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.confirmation_number_outlined, size: 16),
-            const SizedBox(width: 6),
-            Text(code, style: const TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(width: 8),
-            const Icon(Icons.copy, size: 14),
-          ],
-        ),
-      ),
+    return ChatOptions(
+      options: options,
+      onSelected: chatLoading
+          ? null
+          : (option) => ref
+              .read(aiChatNotifierProvider.notifier)
+              .sendMessage(option, fromOption: true),
     );
   }
 }

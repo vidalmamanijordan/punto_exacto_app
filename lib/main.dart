@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'features/ai_chat/presentation/screens/chat_screen.dart';
+
+import 'core/theme/app_theme.dart';
+import 'features/shell/presentation/main_shell.dart';
 
 void main() {
   runApp(const ProviderScope(child: PuntoExactoApp()));
@@ -14,11 +16,8 @@ class PuntoExactoApp extends StatelessWidget {
     return MaterialApp(
       title: 'Punto Exacto',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
-        useMaterial3: true,
-      ),
-      home: const ChatScreen(),
+      theme: AppTheme.light,
+      home: const MainShell(),
     );
   }
 }

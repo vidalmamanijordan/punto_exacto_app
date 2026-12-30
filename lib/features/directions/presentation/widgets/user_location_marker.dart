@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/app_colors.dart';
+
 class UserLocationMarker extends StatefulWidget {
   const UserLocationMarker({super.key});
 
@@ -45,7 +47,7 @@ class _UserLocationMarkerState extends State<UserLocationMarker>
                 height: 24,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.blue.withValues(alpha: opacity * 0.35),
+                  color: AppColors.blue.withValues(alpha: opacity * 0.18),
                 ),
               ),
             ),
@@ -55,7 +57,7 @@ class _UserLocationMarkerState extends State<UserLocationMarker>
               height: 18,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Colors.blue,
+                color: AppColors.blue,
                 border: Border.all(color: Colors.white, width: 3),
                 boxShadow: [
                   BoxShadow(

@@ -1,22 +1,67 @@
 import 'package:flutter/material.dart';
 
+import '../../../../../core/widgets/punto/lists.dart';
+import '../../../../../core/widgets/punto/punto_icons.dart';
+import '../../../../../core/widgets/punto/route.dart';
 import '../../data/models/directions_response.dart';
 import '../providers/navigation_state.dart';
 
 class NavigationStepsPanel extends StatelessWidget {
-  final DirectionsData route;
-  final NavigationStatus status;
-  final DraggableScrollableController sheetController;
-
   const NavigationStepsPanel({
     super.key,
     required this.route,
     required this.status,
     required this.sheetController,
+    required this.passedMeters,
+    required this.displayDistanceMeters,
+    required this.displayMinutes,
   });
+
+  final DirectionsData route;
+  final NavigationStatus status;
+  final DraggableScrollableController sheetController;
+
+  /// Metros de ruta ya recorridos (proyección de presentación, no del backend).
+  final double passedMeters;
+
+  /// Distancia a mostrar: remainingMeters + connectorMeters, redondeada.
+  final int displayDistanceMeters;
+
+  /// Duración a mostrar: proporcional a la distancia restante.
+  final int displayMinutes;
 
   @override
   Widget build(BuildContext context) {
+    // ── Filtrado de pasos ────────────────────────────────────────────────────
+    // Si ningún paso tiene distancia, se muestran todos sin filtrar
+    // (el backend no envió distancias).
+    final hasDistances = route.steps.any((s) => s.distance > 0);
+
+    assert(
+      hasDistances || route.steps.isEmpty,
+      'NavigationStepsPanel: ningún paso tiene distancia → no se filtra ninguno',
+    );
+
+    // Acumula distancias para saber qué pasos ya fueron recorridos.
+    // El paso de llegada nunca se oculta.
+    final visibleSteps = <({int index, bool active})>[];
+    var cumEnd = 0.0;
+    var firstActiveSeen = false;
+
+    for (var i = 0; i < route.steps.length; i++) {
+      final isArrival = i == route.steps.length - 1;
+
+      if (hasDistances) {
+        cumEnd += route.steps[i].distance;
+        // Ocultar si el paso terminó antes del punto actual y no es llegada.
+        if (!isArrival && cumEnd <= passedMeters) continue;
+      }
+
+      final isActive = !firstActiveSeen;
+      firstActiveSeen = true;
+      visibleSteps.add((index: i, active: isActive));
+    }
+
     return DraggableScrollableSheet(
       controller: sheetController,
       initialChildSize: 0.22,
@@ -24,70 +69,89 @@ class NavigationStepsPanel extends StatelessWidget {
       maxChildSize: 0.6,
       builder: (context, scrollController) {
         return Container(
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          decoration: const BoxDecoration(
+            color: Color(0xFFFFFFFF),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.1),
-                blurRadius: 8,
+                color: Color(0x1A0B2A5B),
+                blurRadius: 24,
+                offset: Offset(0, -4),
               ),
             ],
           ),
           child: Column(
             children: [
-              // ── Tirador fijo — siempre visible, nunca se scrollea ──────────
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.grey.shade300,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
+              // ── Tirador fijo ───────────────────────────────────────────
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 10),
+                child: Center(child: SheetHandle()),
               ),
 
-              // ── Contenido scrollable ───────────────────────────────────────
+              // ── Contenido scrollable ───────────────────────────────────
               Expanded(
                 child: CustomScrollView(
                   controller: scrollController,
                   slivers: [
                     SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
                       sliver: SliverList(
                         delegate: SliverChildListDelegate([
-                          _SummaryRow(route: route, status: status),
-                          const Divider(height: 24),
-                          ...route.steps.map(
-                            (step) => ListTile(
-                              dense: true,
-                              leading: const Icon(
-                                Icons.directions_walk,
-                                size: 20,
-                              ),
-                              title: Text(step.instruction),
-                              trailing: step.distance > 0
-                                  ? Text('${step.distance.round()}m')
-                                  : null,
-                            ),
+                          RouteSummary(
+                            name: route.place.name,
+                            distanceMeters: status == NavigationStatus.arrived
+                                ? 0
+                                : displayDistanceMeters,
+                            minutes: status == NavigationStatus.arrived
+                                ? 0
+                                : displayMinutes,
+                            photo: (route.place.image != null &&
+                                    route.place.image!.isNotEmpty)
+                                ? _PlacePhoto(imageUrl: route.place.image!)
+                                : null,
                           ),
-                          const SizedBox(height: 12),
+                          if (visibleSteps.isNotEmpty) ...[
+                            const SizedBox(height: 18),
+                            for (var j = 0; j < visibleSteps.length; j++) ...[
+                              if (j > 0) const SizedBox(height: 14),
+                              RouteStep(
+                                icon: PuntoIcons.walk,
+                                text: route
+                                    .steps[visibleSteps[j].index].instruction,
+                                distance: route.steps[visibleSteps[j].index]
+                                            .distance >
+                                        0
+                                    ? '${route.steps[visibleSteps[j].index].distance.round()} m'
+                                    : null,
+                                active: visibleSteps[j].active,
+                                isArrival: visibleSteps[j].index ==
+                                    route.steps.length - 1,
+                              ),
+                            ],
+                          ],
+                          const SizedBox(height: 20),
                         ]),
                       ),
                     ),
-
-                    // Imagen que llena TODO el espacio restante
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        child: _PlaceImage(imageUrl: route.place.image),
+                    if (route.place.image != null &&
+                        route.place.image!.isNotEmpty)
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(16),
+                            child: SizedBox(
+                              width: double.infinity,
+                              height: 200,
+                              child: _PlacePhoto(
+                                imageUrl: route.place.image!,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -99,143 +163,32 @@ class NavigationStepsPanel extends StatelessWidget {
   }
 }
 
-class _SummaryRow extends StatelessWidget {
-  final DirectionsData route;
-  final NavigationStatus status;
+class _PlacePhoto extends StatelessWidget {
+  const _PlacePhoto({required this.imageUrl, this.fit = BoxFit.cover});
 
-  const _SummaryRow({required this.route, required this.status});
+  final String imageUrl;
+  final BoxFit fit;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        _PlaceThumbnail(imageUrl: route.place.image),
-
-        const SizedBox(width: 12),
-
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                route.place.name,
-                style: Theme.of(context).textTheme.titleMedium,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              Text(
-                status == NavigationStatus.arrived
-                    ? 'Has llegado'
-                    : '${route.distanceMeters.round()}m · ${route.durationMinutes.round()} min caminando',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+    return Image.network(
+      imageUrl,
+      fit: fit,
+      loadingBuilder: (context, child, progress) {
+        if (progress == null) return child;
+        return Container(
+          color: const Color(0xFFDFE5EE),
+          alignment: Alignment.center,
+          child: const SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(strokeWidth: 2),
           ),
-        ),
-
-        Icon(
-          status == NavigationStatus.arrived
-              ? Icons.check_circle
-              : Icons.directions_walk,
-          color: status == NavigationStatus.arrived ? Colors.green : null,
-        ),
-      ],
-    );
-  }
-}
-
-/// Miniatura del lugar. Si no hay imagen cargada (o falla al
-/// descargarla), muestra un ícono genérico en su lugar, nunca
-/// un espacio roto o vacío.
-class _PlaceThumbnail extends StatelessWidget {
-  final String? imageUrl;
-
-  const _PlaceThumbnail({required this.imageUrl});
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: SizedBox(
-        width: 56,
-        height: 56,
-        child: (imageUrl == null || imageUrl!.isEmpty)
-            ? _placeholder(context)
-            : Image.network(
-                imageUrl!,
-                fit: BoxFit.cover,
-                loadingBuilder: (context, child, progress) {
-                  if (progress == null) return child;
-                  return _placeholder(context, loading: true);
-                },
-                errorBuilder: (context, error, stackTrace) {
-                  return _placeholder(context);
-                },
-              ),
+        );
+      },
+      errorBuilder: (context, error, stackTrace) => Container(
+        color: const Color(0xFFDFE5EE),
       ),
-    );
-  }
-
-  Widget _placeholder(BuildContext context, {bool loading = false}) {
-    return Container(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      alignment: Alignment.center,
-      child: loading
-          ? const SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : Icon(
-              Icons.apartment,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-    );
-  }
-}
-
-/// Imagen grande del lugar destino que ocupa el ancho completo del panel.
-/// Permite al usuario confirmar visualmente que es el lugar correcto.
-class _PlaceImage extends StatelessWidget {
-  final String? imageUrl;
-
-  const _PlaceImage({required this.imageUrl});
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: SizedBox(
-        width: double.infinity,
-        height: double.infinity,
-        child: (imageUrl == null || imageUrl!.isEmpty)
-            ? _placeholder(context)
-            : Image.network(
-                imageUrl!,
-                fit: BoxFit.cover,
-                loadingBuilder: (context, child, progress) {
-                  if (progress == null) return child;
-                  return _placeholder(context, loading: true);
-                },
-                errorBuilder: (context, error, stackTrace) {
-                  return _placeholder(context);
-                },
-              ),
-      ),
-    );
-  }
-
-  Widget _placeholder(BuildContext context, {bool loading = false}) {
-    return Container(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      alignment: Alignment.center,
-      child: loading
-          ? const CircularProgressIndicator()
-          : Icon(
-              Icons.image_not_supported_outlined,
-              size: 48,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
     );
   }
 }

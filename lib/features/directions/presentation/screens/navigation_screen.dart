@@ -2,18 +2,22 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/punto/punto_icons.dart';
+import '../../../../core/widgets/punto/route.dart';
 import '../providers/navigation_notifier.dart';
 import '../providers/navigation_state.dart';
+import '../utils/route_utils.dart' show RouteProgress, progressOnRoute;
 import '../widgets/navigation_steps_panel.dart';
 import '../widgets/user_location_marker.dart';
 import '../../../ratings/presentation/widgets/rating_dialog.dart';
 
-/// Zoom predeterminado para navegación a pie.
 const double _kNavZoom = 18.0;
 
 class NavigationScreen extends ConsumerStatefulWidget {
@@ -33,33 +37,19 @@ class NavigationScreen extends ConsumerStatefulWidget {
 class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   final MapController _mapController = MapController();
   bool _hasCenteredOnce = false;
-
-  /// El mapa rota según la brújula del dispositivo.
   bool _followBearing = true;
-
-  /// Offset de rotación elegido por el usuario con dos dedos (grados).
-  /// Permite que la brújula siga activa pero desde el ángulo preferido.
-  /// Fórmula: rotación_mapa = -compass_heading + _rotationOffset
   double _rotationOffset = 0.0;
-
-  /// Última posición conocida — punto de partida de la animación del marcador.
   LatLng? _lastPosition;
 
-  /// Heading actual del dispositivo (0-360°, desde el norte magnético).
-  /// ValueNotifier para que solo el icono de la brújula se reconstruya.
+  // Progreso del recorrido (solo capa de presentación).
+  double _progressMeters = 0;
+  RouteProgress? _lastProgress;
   final ValueNotifier<double> _bearingNotifier = ValueNotifier(0.0);
-
-  /// Controller del panel inferior.
+  final ValueNotifier<double> _sheetSize = ValueNotifier(0.22);
   final DraggableScrollableController _sheetController =
       DraggableScrollableController();
-
-  /// Timer para detectar el fin del arrastre del panel.
   Timer? _sheetSettleTimer;
-
-  /// Timer para re-activar la brújula 300 ms después de soltar
-  /// un gesto de dos dedos (zoom/rotación).
   Timer? _gestureResumeTimer;
-
   StreamSubscription<CompassEvent>? _compassSub;
 
   @override
@@ -83,8 +73,10 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     });
   }
 
-  /// Cuando el panel deja de moverse (350 ms sin cambios), reactiva la brújula.
   void _onSheetChanged() {
+    if (_sheetController.isAttached) {
+      _sheetSize.value = _sheetController.size;
+    }
     _sheetSettleTimer?.cancel();
     _sheetSettleTimer = Timer(const Duration(milliseconds: 350), () {
       _resumeCompass();
@@ -99,11 +91,11 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     _sheetController.dispose();
     _compassSub?.cancel();
     _bearingNotifier.dispose();
+    _sheetSize.dispose();
     ref.read(navigationNotifierProvider.notifier).stopNavigation();
     super.dispose();
   }
 
-  /// Botón "mi ubicación": resetea offset, reactiva brújula pura, re-centra.
   void _toggleFollow(LatLng currentPosition) {
     _rotationOffset = 0.0;
     setState(() => _followBearing = true);
@@ -111,27 +103,20 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     _mapController.rotate(-_bearingNotifier.value);
   }
 
-  /// Reactiva la brújula preservando el ángulo que el usuario eligió.
-  /// Captura el offset entre la rotación actual del mapa y el heading
-  /// de la brújula, para que el mapa siga girando desde esa posición.
   void _resumeCompass() {
     if (!mounted) return;
-    // offset = rotación_actual - lo_que_la_brújula_hubiera_puesto
     _rotationOffset =
         _mapController.camera.rotation - (-_bearingNotifier.value);
     setState(() => _followBearing = true);
     _mapController.rotate(-_bearingNotifier.value + _rotationOffset);
   }
 
-  /// Botón brújula: alterna entre heading-up y norte-arriba.
   void _toggleNorth() {
     if (_followBearing) {
-      // Heading-up → Norte arriba
       _rotationOffset = 0.0;
       setState(() => _followBearing = false);
       _mapController.rotate(0);
     } else {
-      // Norte arriba → Heading-up
       _rotationOffset = 0.0;
       setState(() => _followBearing = true);
       _mapController.rotate(-_bearingNotifier.value);
@@ -153,7 +138,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
         setState(() {
           _lastPosition = previous?.currentPosition ?? next.currentPosition;
         });
-        // El mapa SIEMPRE sigue la posición GPS; preserva el zoom del usuario.
         _mapController.move(next.currentPosition!, _mapController.camera.zoom);
       }
 
@@ -162,13 +146,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('¡Has llegado a ${widget.placeName}!')),
         );
-
-        // Pequeña pausa antes de mostrar el diálogo, para que
-        // el usuario alcance a ver el SnackBar de "llegaste"
-        // antes de que aparezca la hoja de calificación encima.
         Future.delayed(const Duration(milliseconds: 800), () {
           if (!context.mounted) return;
-
           showRatingDialog(
             context: context,
             ref: ref,
@@ -184,40 +163,92 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(next.errorMessage!)));
       }
+
+      // Reinicia el progreso si llegó una ruta nueva.
+      if (next.route != previous?.route) {
+        _progressMeters = 0;
+        _lastProgress = null;
+      }
+
+      // Actualiza el progreso cuando la posición cambia.
+      if (next.currentPosition != null &&
+          next.currentPosition != previous?.currentPosition &&
+          next.route != null) {
+        final pts = next.route!.waypoints
+            .map(
+              (w) => LatLng(
+                double.parse(w.latitude),
+                double.parse(w.longitude),
+              ),
+            )
+            .toList();
+        final p = progressOnRoute(
+          user: next.currentPosition!,
+          route: pts,
+          previousMeters: _progressMeters,
+        );
+        if (p != null && p.connectorMeters <= 30) {
+          setState(() {
+            _lastProgress = p;
+            _progressMeters = p.passedMeters;
+          });
+        }
+      }
     });
 
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.placeName)),
-      body: switch (navState.status) {
-        NavigationStatus.idle || NavigationStatus.loadingRoute => const Center(
-          child: CircularProgressIndicator(),
-        ),
-        NavigationStatus.error => _ErrorView(
-          message: navState.errorMessage ?? 'Ocurrió un error inesperado.',
-          onRetry: () => ref
-              .read(navigationNotifierProvider.notifier)
-              .startNavigation(placeId: widget.placeId),
-        ),
-        NavigationStatus.navigating ||
-        NavigationStatus.arrived => _buildMap(navState),
-      },
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        body: switch (navState.status) {
+          NavigationStatus.idle ||
+          NavigationStatus.loadingRoute =>
+            _LoadingView(onBack: () => Navigator.of(context).pop()),
+          NavigationStatus.error => _ErrorViewFull(
+            message: navState.errorMessage ?? 'Ocurrió un error inesperado.',
+            onRetry: () => ref
+                .read(navigationNotifierProvider.notifier)
+                .startNavigation(placeId: widget.placeId),
+            onBack: () => Navigator.of(context).pop(),
+          ),
+          NavigationStatus.navigating ||
+          NavigationStatus.arrived =>
+            _buildMap(navState),
+        },
+      ),
     );
   }
 
   Widget _buildMap(NavigationState navState) {
     final route = navState.route!;
     final currentPosition = navState.currentPosition!;
+    final statusBarHeight = MediaQuery.paddingOf(context).top;
 
     final routePoints = route.waypoints
         .map((w) => LatLng(double.parse(w.latitude), double.parse(w.longitude)))
         .toList();
 
-    final destination = routePoints.last;
+    // Fallback: coordenada del lugar si la ruta no tiene waypoints.
+    final destination = routePoints.isNotEmpty
+        ? routePoints.last
+        : LatLng(
+            double.parse(route.place.latitude ?? '0'),
+            double.parse(route.place.longitude ?? '0'),
+          );
+
     final animFrom = _lastPosition ?? currentPosition;
+
+    // Matriz de color que suaviza el mapa (desatura levemente) sin
+    // alterar la ruta ni los marcadores que van en capas separadas.
+    const mapColorMatrix = <double>[
+      0.488, 0.465, 0.047, 0, 0,
+      0.138, 0.815, 0.047, 0, 0,
+      0.138, 0.465, 0.397, 0, 0,
+      0,     0,     0,     1, 0,
+    ];
 
     return Stack(
       children: [
-        // ── Mapa ────────────────────────────────────────────────────────────
+        // ── Mapa ───────────────────────────────────────────────────────────
         FlutterMap(
           mapController: _mapController,
           options: MapOptions(
@@ -225,9 +256,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
             initialZoom: _kNavZoom,
             interactionOptions: const InteractionOptions(
               flags: InteractiveFlag.all,
-              // Zoom y rotación se reconocen simultáneamente.
               enableMultiFingerGestureRace: true,
-              // Umbrales bajos para respuesta inmediata en Huawei/HiTouch.
               rotationThreshold: 5.0,
               pinchZoomThreshold: 0.2,
               pinchMoveThreshold: 20.0,
@@ -235,10 +264,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
             onTap: (tapPos, latLng) {},
             onMapEvent: (event) {
               final src = event.source;
-
-              // ── Dos dedos (zoom / rotación) ──────────────────────────────
-              // Pausa la brújula durante el gesto y la reactiva 300 ms
-              // después de soltar — modo heading-up siempre activo.
               if (src == MapEventSource.multiFingerGestureStart ||
                   src == MapEventSource.onMultiFinger) {
                 if (_followBearing) setState(() => _followBearing = false);
@@ -248,29 +273,22 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                   _resumeCompass,
                 );
               }
-
-              // ── Un dedo (pan) ────────────────────────────────────────────
-              // La brújula sigue activa; el GPS devuelve el mapa a tu
-              // posición en la próxima actualización.
             },
           ),
           children: [
-            TileLayer(
-              urlTemplate: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'com.upeu.puntoexacto.punto_exacto_app',
-            ),
-            // Solo dibuja la ruta azul si el backend devolvió pasos reales.
-            // Sin pasos = fallback de línea recta = solo se muestran marcadores.
-            if (route.steps.isNotEmpty)
-              PolylineLayer(
-                polylines: [
-                  Polyline(
-                    points: routePoints,
-                    strokeWidth: 5,
-                    color: Colors.blueAccent,
-                  ),
-                ],
+            // 1. Tiles con filtro de color.
+            ColorFiltered(
+              colorFilter: const ColorFilter.matrix(mapColorMatrix),
+              child: TileLayer(
+                urlTemplate:
+                    'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'com.upeu.puntoexacto.punto_exacto_app',
               ),
+            ),
+
+            // 2-5. Todas las capas dinámicas comparten la misma posición
+            //       animada, garantizando que los extremos de la línea
+            //       punteada y el marcador del usuario coincidan.
             TweenAnimationBuilder<LatLng>(
               key: ValueKey(
                 '${currentPosition.latitude}_${currentPosition.longitude}',
@@ -278,164 +296,295 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
               tween: LatLngTween(begin: animFrom, end: currentPosition),
               duration: const Duration(milliseconds: 800),
               curve: Curves.easeInOut,
-              builder: (context, animatedPosition, _) {
-                return MarkerLayer(
-                  markers: [
-                    Marker(
-                      point: animatedPosition,
-                      width: 30,
-                      height: 30,
-                      rotate: true,
-                      child: const UserLocationMarker(),
-                    ),
-                    Marker(
-                      point: destination,
-                      width: 130,
-                      height: 72,
-                      rotate: true,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 3,
+              builder: (context, animatedPos, _) {
+                final progress = _lastProgress;
+
+                // Ruta a dibujar: remaining si hay progreso, completa si no.
+                final visibleRoute =
+                    (progress != null && progress.remaining.length >= 2)
+                        ? progress.remaining
+                        : (routePoints.length >= 2 ? routePoints : null);
+
+                // Muestra conector (punteada + círculo) solo entre 4 y 150 m.
+                // `connectorProgress` es no-nulo cuando showConnector es true.
+                final connectorProgress = (progress != null &&
+                        progress.connectorMeters >= 4 &&
+                        progress.connectorMeters <= 150)
+                    ? progress
+                    : null;
+                final showConnector = connectorProgress != null;
+
+                return Stack(
+                  children: [
+                    // 2. Línea punteada: usuario → join.
+                    if (showConnector)
+                      PolylineLayer(
+                        polylines: [
+                          Polyline(
+                            points: [animatedPos, connectorProgress.join],
+                            color: AppColors.blue,
+                            strokeWidth: 7,
+                            borderColor: Colors.white,
+                            borderStrokeWidth: 1.5,
+                            pattern: const StrokePattern.dotted(
+                              spacingFactor: 1.6,
                             ),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(6),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Colors.black26,
-                                  blurRadius: 3,
-                                  offset: Offset(0, 1),
-                                ),
-                              ],
-                            ),
-                            child: Text(
-                              widget.placeName,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black87,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                              maxLines: 1,
-                            ),
-                          ),
-                          const Icon(
-                            Icons.location_on,
-                            color: Colors.red,
-                            size: 36,
                           ),
                         ],
                       ),
+
+                    // 3. Ruta sólida (solo el tramo restante).
+                    if (visibleRoute != null)
+                      PolylineLayer(
+                        polylines: [
+                          Polyline(
+                            points: visibleRoute,
+                            strokeWidth: 7,
+                            color: AppColors.blue,
+                            borderColor: Colors.white,
+                            borderStrokeWidth: 2.5,
+                            strokeCap: StrokeCap.round,
+                            strokeJoin: StrokeJoin.round,
+                          ),
+                        ],
+                      ),
+
+                    // 4. Círculo blanco en join: marca el inicio del camino.
+                    if (showConnector)
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            point: connectorProgress.join,
+                            width: 12,
+                            height: 12,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.white,
+                                border: Border.all(
+                                  color: AppColors.blue,
+                                  width: 3,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+
+                    // 5. Marcador del usuario.
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: animatedPos,
+                          width: 30,
+                          height: 30,
+                          rotate: true,
+                          child: const UserLocationMarker(),
+                        ),
+                      ],
                     ),
                   ],
                 );
               },
             ),
+
+            // 6. Pin de destino: siempre en el último punto de la ruta
+            //    original, independientemente del progreso.
+            MarkerLayer(
+              markers: [
+                Marker(
+                  point: destination,
+                  width: 46,
+                  height: 58,
+                  rotate: true,
+                  alignment: Alignment.topCenter,
+                  child: const DestinationPin(),
+                ),
+              ],
+            ),
           ],
         ),
 
-        // ── Banner llegada ───────────────────────────────────────────────────
-        if (navState.status == NavigationStatus.arrived) const _ArrivedBanner(),
-
-        // ── Botón brújula (esquina superior derecha) ─────────────────────────
-        // Heading-up: ícono rota con el bearing, color rojo (activo).
-        // Norte-arriba: ícono fijo apuntando al norte, color gris (inactivo).
+        // ── Degradado barra de estado ──────────────────────────────────────
         Positioned(
-          top: 16,
+          top: 0,
+          left: 0,
+          right: 0,
+          height: statusBarHeight + 24,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.white.withAlpha(230),
+                    Colors.white.withAlpha(0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+
+        // ── Banner llegada ─────────────────────────────────────────────────
+        if (navState.status == NavigationStatus.arrived)
+          const _ArrivedBanner(),
+
+        // ── Botón volver ───────────────────────────────────────────────────
+        Positioned(
+          left: 16,
+          top: statusBarHeight + 8,
+          child: MapButton(
+            icon: PuntoIcons.back,
+            tooltip: 'Volver',
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+        ),
+
+        // ── Botón brújula ──────────────────────────────────────────────────
+        Positioned(
           right: 16,
+          top: statusBarHeight + 8,
           child: ValueListenableBuilder<double>(
             valueListenable: _bearingNotifier,
             builder: (context, bearing, _) {
-              final isHeadingUp = _followBearing;
-              return GestureDetector(
-                onTap: _toggleNorth,
-                child: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Colors.black26,
-                        blurRadius: 6,
-                        offset: Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Transform.rotate(
-                    // En heading-up rota con el bearing; en norte-arriba queda fijo.
-                    angle: isHeadingUp ? bearing * math.pi / 180 : 0.0,
-                    child: Icon(
-                      Icons.navigation,
-                      color: isHeadingUp ? Colors.red : Colors.grey,
-                      size: 24,
-                    ),
-                  ),
-                ),
+              return MapButton(
+                icon: PuntoIcons.compass,
+                tooltip: _followBearing ? 'Ver norte' : 'Heading-up',
+                angle: _followBearing ? bearing * math.pi / 180 : 0.0,
+                onPressed: _toggleNorth,
               );
             },
           ),
         ),
 
-        // ── Botón mi ubicación ───────────────────────────────────────────────
-        Positioned(
-          right: 16,
-          bottom: 220,
-          child: FloatingActionButton(
-            mini: true,
-            backgroundColor: _followBearing
-                ? Theme.of(context).colorScheme.primary
-                : Theme.of(context).colorScheme.surface,
-            onPressed: () => _toggleFollow(currentPosition),
-            child: Icon(
-              Icons.my_location,
-              color: _followBearing
-                  ? Theme.of(context).colorScheme.onPrimary
-                  : Theme.of(context).colorScheme.onSurface,
-            ),
-          ),
+        // ── Atribución OSM ─────────────────────────────────────────────────
+        ValueListenableBuilder<double>(
+          valueListenable: _sheetSize,
+          builder: (context, size, _) {
+            final panelHeight = MediaQuery.sizeOf(context).height * size;
+            return Positioned(
+              right: 8,
+              bottom: panelHeight + 4,
+              child: const Text(
+                '© OpenStreetMap contributors',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: Colors.black54,
+                  backgroundColor: Colors.white70,
+                ),
+              ),
+            );
+          },
         ),
 
-        // ── Panel de pasos ───────────────────────────────────────────────────
+        // ── Botón centrar ubicación (encima del panel) ─────────────────────
+        ValueListenableBuilder<double>(
+          valueListenable: _sheetSize,
+          builder: (context, size, _) {
+            final panelHeight = MediaQuery.sizeOf(context).height * size;
+            return Positioned(
+              right: 16,
+              bottom: panelHeight + 16,
+              child: MapButton(
+                icon: PuntoIcons.locate,
+                tooltip: 'Centrar en mi ubicación',
+                onPressed: () => _toggleFollow(currentPosition),
+              ),
+            );
+          },
+        ),
+
+        // ── Panel de pasos ─────────────────────────────────────────────────
         NavigationStepsPanel(
           route: route,
           status: navState.status,
           sheetController: _sheetController,
+          passedMeters: _lastProgress?.passedMeters ?? 0,
+          displayDistanceMeters: _lastProgress != null
+              ? (_lastProgress!.remainingMeters +
+                      _lastProgress!.connectorMeters)
+                  .round()
+              : route.distanceMeters.round(),
+          displayMinutes: (_lastProgress != null && route.distanceMeters > 0)
+              ? (route.durationMinutes *
+                      (_lastProgress!.remainingMeters +
+                          _lastProgress!.connectorMeters) /
+                      route.distanceMeters)
+                  .round()
+              : route.durationMinutes.round(),
         ),
       ],
     );
   }
 }
 
-// ── Widgets auxiliares ───────────────────────────────────────────────────────
+// ── Vistas auxiliares ────────────────────────────────────────────────────────
 
-class _ErrorView extends StatelessWidget {
-  final String message;
-  final VoidCallback onRetry;
+class _LoadingView extends StatelessWidget {
+  const _LoadingView({required this.onBack});
 
-  const _ErrorView({required this.message, required this.onRetry});
+  final VoidCallback onBack;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline, size: 48, color: Colors.grey),
-            const SizedBox(height: 12),
-            Text(message, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            FilledButton(onPressed: onRetry, child: const Text('Reintentar')),
-          ],
+    return Stack(
+      children: [
+        const Center(child: CircularProgressIndicator()),
+        Positioned(
+          left: 8,
+          top: MediaQuery.paddingOf(context).top,
+          child: BackButton(onPressed: onBack),
         ),
-      ),
+      ],
+    );
+  }
+}
+
+class _ErrorViewFull extends StatelessWidget {
+  const _ErrorViewFull({
+    required this.message,
+    required this.onRetry,
+    required this.onBack,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.error_outline,
+                  size: 48,
+                  color: AppColors.muted,
+                ),
+                const SizedBox(height: 12),
+                Text(message, textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: onRetry,
+                  child: const Text('Reintentar'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Positioned(
+          left: 8,
+          top: MediaQuery.paddingOf(context).top,
+          child: BackButton(onPressed: onBack),
+        ),
+      ],
     );
   }
 }
@@ -446,23 +595,25 @@ class _ArrivedBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Positioned(
-      top: 16,
+      top: MediaQuery.paddingOf(context).top + 72,
       left: 16,
       right: 16,
       child: Material(
-        color: Colors.green,
-        borderRadius: BorderRadius.circular(12),
+        color: AppColors.navy,
+        borderRadius: BorderRadius.circular(16),
         child: const Padding(
           padding: EdgeInsets.symmetric(vertical: 12, horizontal: 16),
           child: Row(
             children: [
-              Icon(Icons.check_circle, color: Colors.white),
-              SizedBox(width: 8),
-              Text(
-                '¡Has llegado a tu destino!',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
+              Icon(Icons.check_circle_outline, color: AppColors.gold, size: 22),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '¡Has llegado a tu destino!',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
             ],

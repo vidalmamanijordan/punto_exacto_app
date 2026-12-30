@@ -1,88 +1,84 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../support/presentation/screens/my_requests_screen.dart';
+import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/punto/brand.dart';
+import '../../../../core/widgets/punto/chat.dart';
+import '../../../../core/widgets/punto/home.dart';
+import '../../../../core/widgets/punto/lists.dart';
 import '../../../auth/presentation/providers/auth_notifier.dart';
 import '../providers/ai_chat_notifier.dart';
 import '../providers/campus_providers.dart';
-import '../widgets/chat_bubble.dart';
 import '../providers/campus_detection_provider.dart';
-import '../../../favorites/presentation/screens/favorites_screen.dart';
-import '../../../search_history/presentation/screens/search_history_screen.dart';
+import '../widgets/chat_bubble.dart';
+
+// ---------------------------------------------------------------------------
+// Helpers de presentación (file-private)
+// ---------------------------------------------------------------------------
+
+void _openCampusPicker(
+  BuildContext context,
+  List<dynamic> campuses,
+  int? selectedId,
+  void Function(int?) onSelect,
+) {
+  showModalBottomSheet<void>(
+    context: context,
+    builder: (ctx) {
+      return SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
+              child: Text(
+                'Seleccionar campus',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            ListTile(
+              title: const Text('Todos'),
+              leading: const Icon(Icons.public_rounded),
+              selected: selectedId == null,
+              selectedColor: AppColors.navy,
+              onTap: () {
+                Navigator.pop(ctx);
+                onSelect(null);
+              },
+            ),
+            for (final c in campuses)
+              ListTile(
+                title: Text(c.name as String),
+                leading: const Icon(Icons.location_on_outlined),
+                selected: selectedId == (c.id as int),
+                selectedColor: AppColors.navy,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  onSelect(c.id as int);
+                },
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// ChatScreen
+// ---------------------------------------------------------------------------
 
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key});
+  const ChatScreen({super.key, this.onGoToRequests});
+
+  /// Callback para cambiar a la pestaña Solicitudes desde el panel de cuenta.
+  final VoidCallback? onGoToRequests;
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
-}
-
-/// Botón de sesión: "Iniciar sesión" si no hay cuenta, o menú de la cuenta.
-class _AuthAction extends ConsumerWidget {
-  const _AuthAction();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final auth = ref.watch(authNotifierProvider);
-
-    if (auth.isLoading) {
-      return const Padding(
-        padding: EdgeInsets.all(12),
-        child: SizedBox(
-          width: 20,
-          height: 20,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-      );
-    }
-
-    if (!auth.isSignedIn) {
-      return IconButton(
-        icon: const Icon(Icons.login),
-        tooltip: 'Iniciar sesión',
-        onPressed: () => ref.read(authNotifierProvider.notifier).signIn(),
-      );
-    }
-
-    final member = auth.member;
-    final name = member?.name ?? '';
-    final initial = name.isNotEmpty ? name[0].toUpperCase() : '?';
-
-    return PopupMenuButton<String>(
-      tooltip: 'Mi cuenta',
-      icon: CircleAvatar(radius: 14, child: Text(initial)),
-      onSelected: (value) {
-        if (value == 'requests') {
-          Navigator.of(
-            context,
-          ).push(MaterialPageRoute(builder: (_) => const MyRequestsScreen()));
-        } else if (value == 'logout') {
-          ref.read(authNotifierProvider.notifier).signOut();
-        }
-      },
-      itemBuilder: (context) => [
-        PopupMenuItem<String>(
-          enabled: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
-              Text(member?.email ?? '', style: const TextStyle(fontSize: 12)),
-            ],
-          ),
-        ),
-        const PopupMenuDivider(),
-        const PopupMenuItem<String>(
-          value: 'requests',
-          child: Text('Mis solicitudes'),
-        ),
-        const PopupMenuItem<String>(
-          value: 'logout',
-          child: Text('Cerrar sesión'),
-        ),
-      ],
-    );
-  }
 }
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
@@ -108,36 +104,61 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
-  void _handleSend() {
-    final text = _textController.text;
-    if (text.trim().isEmpty) return;
-
-    ref.read(aiChatNotifierProvider.notifier).sendMessage(text);
-    _textController.clear();
+  void _handleSend([String? text]) {
+    final message = text ?? _textController.text;
+    if (message.trim().isEmpty) return;
+    ref.read(aiChatNotifierProvider.notifier).sendMessage(message);
+    if (text == null) _textController.clear();
     _scrollToBottom();
+  }
+
+  void _openAccount() {
+    final auth = ref.read(authNotifierProvider);
+    final member = auth.member;
+    final name = member?.name ?? '';
+    final email = member?.email ?? '';
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: false,
+      isScrollControlled: true,
+      builder: (ctx) => AccountSheet(
+        name: name,
+        email: email,
+        onRequests: () {
+          Navigator.of(ctx).pop();
+          widget.onGoToRequests?.call();
+        },
+        onSignOut: () {
+          Navigator.of(ctx).pop();
+          ref.read(authNotifierProvider.notifier).signOut();
+        },
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final chatState = ref.watch(aiChatNotifierProvider);
+    final hasMessages = chatState.messages.isNotEmpty;
+    final auth = ref.watch(authNotifierProvider);
     final campusesAsync = ref.watch(campusListProvider);
+    final selectedId = ref.watch(
+      aiChatNotifierProvider.select((s) => s.selectedCampusId),
+    );
 
-    // Muestra el error como un SnackBar, sin bloquear la conversación.
     ref.listen(aiChatNotifierProvider, (previous, next) {
       if (next.errorMessage != null &&
           next.errorMessage != previous?.errorMessage) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(next.errorMessage!)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(next.errorMessage!)));
       }
-
       if (next.messages.length != previous?.messages.length) {
         _scrollToBottom();
       }
     });
 
-    // Detección automática de campus: en cuanto se resuelve,
-    // preselecciona el campus en el chat (el usuario puede
-    // cambiarlo manualmente después desde el selector).
     ref.listen(campusDetectionProvider, (previous, next) {
       next.whenData((state) {
         if (state is CampusDetectionSuccess) {
@@ -146,184 +167,173 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       });
     });
 
-    // Si el inicio de sesión falla, avisa con un SnackBar.
     ref.listen(authNotifierProvider, (previous, next) {
       if (next.error != null && next.error != previous?.error) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(next.error!)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(next.error!)));
       }
     });
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Punto Exacto'),
-        actions: [
-          const _AuthAction(),
-          IconButton(
-            icon: const Icon(Icons.favorite),
-            tooltip: 'Mis Favoritos',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => const FavoritesScreen(),
-                ),
-              );
-            },
+    final campusName = campusesAsync.maybeWhen(
+      data: (list) {
+        if (selectedId == null) return 'Campus';
+        return list
+            .firstWhere((c) => c.id == selectedId, orElse: () => list.first)
+            .name;
+      },
+      orElse: () => 'Campus',
+    );
+
+    // --- Account button (compartido entre estado vacío y chat) ---
+    final initial = (!auth.isLoading &&
+            auth.isSignedIn &&
+            (auth.member?.name.trim().isNotEmpty ?? false))
+        ? auth.member!.name.trim().characters.first.toUpperCase()
+        : null;
+
+    // --- Estado vacío (sin mensajes) ---
+    if (!hasMessages) {
+      final campusWidget = GestureDetector(
+        onTap: () => campusesAsync.whenData(
+          (campuses) => _openCampusPicker(
+            context,
+            campuses,
+            selectedId,
+            (id) => ref.read(aiChatNotifierProvider.notifier).setCampus(id),
           ),
+        ),
+        child: CampusLabel(name: campusName, onDark: true),
+      );
 
-          IconButton(
-            icon: const Icon(Icons.history),
-            tooltip: 'Historial de Búsqueda',
-            onPressed: () async {
-              final repeatedSearch = await Navigator.of(context).push<String>(
-                MaterialPageRoute(
-                  builder: (context) => const SearchHistoryScreen(),
-                ),
-              );
+      final accountButton = AccountButton(
+        initial: initial,
+        loading: auth.isLoading,
+        onDark: true,
+        onPressed: auth.isLoading
+            ? null
+            : auth.isSignedIn
+                ? _openAccount
+                : () => ref.read(authNotifierProvider.notifier).signIn(),
+      );
 
-              if (repeatedSearch != null && repeatedSearch.isNotEmpty) {
-                ref
-                    .read(aiChatNotifierProvider.notifier)
-                    .sendMessage(repeatedSearch);
-                _scrollToBottom();
-              }
-            },
-          ),
-          Consumer(
-            builder: (context, ref, _) {
-              final detection = ref.watch(campusDetectionProvider);
-
-              return detection.when(
-                data: (state) => switch (state) {
-                  CampusDetectionLoading() => const SizedBox(),
-                  CampusDetectionSuccess() => const Padding(
-                    padding: EdgeInsets.only(right: 4),
-                    child: Icon(
-                      Icons.my_location,
-                      size: 16,
-                      color: Colors.green,
+      return Scaffold(
+        body: Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    HomeHero(campus: campusWidget, account: accountButton),
+                    HomeSuggestions(
+                      onSelected: (text) => _handleSend(text),
                     ),
-                  ),
-                  CampusDetectionFailed() => const Padding(
-                    padding: EdgeInsets.only(right: 4),
-                    child: Icon(
-                      Icons.location_off,
-                      size: 16,
-                      color: Colors.grey,
-                    ),
-                  ),
-                },
-                loading: () => const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
+                  ],
                 ),
-                error: (_, __) => const SizedBox(),
-              );
-            },
-          ),
-          campusesAsync.when(
-            data: (campuses) => Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: DropdownButton<int?>(
-                value: chatState.selectedCampusId,
-                hint: const Text('Campus'),
-                dropdownColor: Theme.of(context).colorScheme.surface,
-                underline: const SizedBox(),
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('Todos')),
-                  ...campuses.map(
-                    (c) => DropdownMenuItem(value: c.id, child: Text(c.name)),
-                  ),
-                ],
-                onChanged: (value) {
-                  ref.read(aiChatNotifierProvider.notifier).setCampus(value);
-                },
               ),
             ),
-            loading: () => const Padding(
-              padding: EdgeInsets.all(16),
-              child: SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
+            ChatInput(
+              controller: _textController,
+              onSend: () => _handleSend(),
+              enabled: !chatState.isLoading,
             ),
-            error: (_, __) => const SizedBox(),
-          ),
-        ],
+          ],
+        ),
+      );
+    }
+
+    // --- Estado chat (con mensajes) ---
+    final chatCampusWidget = GestureDetector(
+      onTap: () => campusesAsync.whenData(
+        (campuses) => _openCampusPicker(
+          context,
+          campuses,
+          selectedId,
+          (id) => ref.read(aiChatNotifierProvider.notifier).setCampus(id),
+        ),
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: chatState.messages.isEmpty
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'Pregúntame dónde queda un lugar, un horario, o cualquier duda sobre el campus.',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  )
-                : ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    itemCount: chatState.messages.length,
-                    itemBuilder: (context, index) {
-                      return ChatBubble(
-                        message: chatState.messages[index],
-                        isLatest: index == chatState.messages.length - 1,
-                      );
-                    },
-                  ),
-          ),
+      child: CampusLabel(name: campusName),
+    );
+    final chatAccountButton = AccountButton(
+      initial: initial,
+      loading: auth.isLoading,
+      onPressed: auth.isLoading
+          ? null
+          : auth.isSignedIn
+              ? _openAccount
+              : () => ref.read(authNotifierProvider.notifier).signIn(),
+    );
 
-          if (chatState.isLoading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        body: Column(
+          children: [
+            ChatHeader(campus: chatCampusWidget, account: chatAccountButton),
+            Expanded(
+              child: ListView.builder(
+                controller: _scrollController,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                itemCount: chatState.messages.length,
+                itemBuilder: (context, index) => ChatBubble(
+                  message: chatState.messages[index],
+                  isLatest: index == chatState.messages.length - 1,
+                ),
               ),
             ),
-
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _textController,
-                      decoration: const InputDecoration(
-                        hintText: 'Escribe tu pregunta...',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.all(Radius.circular(24)),
-                        ),
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 10,
-                        ),
-                      ),
-                      onSubmitted: (_) => _handleSend(),
-                      textInputAction: TextInputAction.send,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    onPressed: chatState.isLoading ? null : _handleSend,
-                    icon: const Icon(Icons.send),
-                  ),
-                ],
+            if (chatState.isLoading)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: MessageBubble(
+                  isUser: false,
+                  text: '',
+                  child: _TypingDots(),
+                ),
               ),
+            ChatInput(
+              controller: _textController,
+              onSend: () => _handleSend(),
+              enabled: !chatState.isLoading,
             ),
-          ),
-        ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Indicador de escritura (tres puntos)
+// ---------------------------------------------------------------------------
+
+class _TypingDots extends StatelessWidget {
+  const _TypingDots();
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _Dot(),
+        const SizedBox(width: 5),
+        _Dot(),
+        const SizedBox(width: 5),
+        _Dot(),
+      ],
+    );
+  }
+}
+
+class _Dot extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 8,
+      height: 8,
+      decoration: const BoxDecoration(
+        color: AppColors.muted,
+        shape: BoxShape.circle,
       ),
     );
   }

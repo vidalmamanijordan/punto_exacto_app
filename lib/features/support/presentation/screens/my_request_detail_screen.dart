@@ -3,227 +3,165 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/network/api_exception.dart';
-import '../../../../core/utils/date_time_format.dart';
+import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/punto/brand.dart';
+import '../../../../core/widgets/punto/punto_icons.dart';
+import '../../../../core/widgets/punto/punto_text.dart';
+import '../../../../core/widgets/punto/requests.dart';
 import '../../data/models/my_request.dart';
 import '../providers/my_request_detail_provider.dart';
-import '../widgets/request_status_chip.dart';
+
+String _fmtDate(DateTime value) {
+  const months = [
+    'ene', 'feb', 'mar', 'abr', 'may', 'jun',
+    'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+  ];
+  final d = value.toLocal();
+  final now = DateTime.now();
+  final mon = months[d.month - 1];
+  if (d.year == now.year) {
+    final hh = d.hour.toString().padLeft(2, '0');
+    final mm = d.minute.toString().padLeft(2, '0');
+    return '${d.day} $mon, $hh:$mm';
+  }
+  return '${d.day} $mon ${d.year}';
+}
 
 class MyRequestDetailScreen extends ConsumerWidget {
-  final String code;
-
   const MyRequestDetailScreen({super.key, required this.code});
+
+  final String code;
 
   Future<void> _refresh(WidgetRef ref) async {
     ref.invalidate(myRequestDetailProvider(code));
-
     try {
       await ref.read(myRequestDetailProvider(code).future);
-    } catch (_) {
-      // El error se muestra en pantalla; aquí solo se termina el "refresh".
-    }
+    } catch (_) {}
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final detail = ref.watch(myRequestDetailProvider(code));
 
+    final copyAction = PlainIconButton(
+      icon: PuntoIcons.copy,
+      tooltip: 'Copiar código',
+      onPressed: () async {
+        await Clipboard.setData(ClipboardData(text: code));
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Código copiado')),
+        );
+      },
+    );
+
     return Scaffold(
-      appBar: AppBar(
-        title: Text(code),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.copy),
-            tooltip: 'Copiar código',
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: code));
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(const SnackBar(content: Text('Código copiado')));
-            },
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ScreenHeader(
+            title: code,
+            onBack: () => Navigator.of(context).pop(),
+            action: copyAction,
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () => _refresh(ref),
+              child: detail.when(
+                skipLoadingOnReload: true,
+                loading: () =>
+                    const Center(child: CircularProgressIndicator()),
+                error: (error, _) => ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(32),
+                  children: [
+                    const Icon(
+                      Icons.error_outline,
+                      size: 48,
+                      color: AppColors.muted,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      error is ApiException
+                          ? error.message
+                          : 'No se pudo cargar la solicitud.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    Center(
+                      child: TextButton(
+                        onPressed: () =>
+                            ref.invalidate(myRequestDetailProvider(code)),
+                        child: const Text('Reintentar'),
+                      ),
+                    ),
+                  ],
+                ),
+                data: (data) => _DetailBody(detail: data),
+              ),
+            ),
           ),
         ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: () => _refresh(ref),
-        child: detail.when(
-          skipLoadingOnReload: true,
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(32),
-            children: [
-              const Icon(Icons.error_outline, size: 48, color: Colors.grey),
-              const SizedBox(height: 12),
-              Text(
-                error is ApiException
-                    ? error.message
-                    : 'No se pudo cargar la solicitud.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              Center(
-                child: FilledButton(
-                  onPressed: () =>
-                      ref.invalidate(myRequestDetailProvider(code)),
-                  child: const Text('Reintentar'),
-                ),
-              ),
-            ],
-          ),
-          data: (data) => _DetailBody(detail: data),
-        ),
       ),
     );
   }
 }
 
 class _DetailBody extends StatelessWidget {
-  final MyRequestDetail detail;
-
   const _DetailBody({required this.detail});
+
+  final MyRequestDetail detail;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final rows = <(String, String)>[
+      if (detail.area != null) ('Área', detail.area!),
+      ('Código', detail.code),
+      ('Registrada', _fmtDate(detail.createdAt)),
+      if (detail.closedAt != null) ('Cerrada', _fmtDate(detail.closedAt!)),
+    ];
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        detail.subject ?? detail.type ?? 'Solicitud',
-                        style: theme.textTheme.titleMedium,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    RequestStatusChip(
-                      status: detail.status,
-                      label: detail.statusLabel,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (detail.area != null)
-                  _InfoRow(icon: Icons.apartment, text: detail.area!),
-                _InfoRow(
-                  icon: Icons.schedule,
-                  text: 'Registrada el ${formatDateTime(detail.createdAt)}',
-                ),
-                if (detail.message != null && detail.message!.isNotEmpty)
-                  _InfoRow(
-                    icon: Icons.chat_bubble_outline,
-                    text: 'Tu mensaje: ${detail.message}',
-                  ),
-                if (detail.closedAt != null)
-                  _InfoRow(
-                    icon: Icons.lock_outline,
-                    text: 'Cerrada el ${formatDateTime(detail.closedAt!)}',
-                  ),
-              ],
+        RequestSummary(
+          status: detail.status,
+          statusLabel: detail.statusLabel,
+          subject: detail.subject ?? detail.type ?? 'Solicitud',
+          rows: rows,
+        ),
+        if (detail.events.isNotEmpty) ...[
+          const SizedBox(height: 28),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 16),
+            child: Text(
+              'Seguimiento',
+              style: puntoText(
+                18,
+                24,
+                weight: FontWeight.w700,
+                color: AppColors.navy,
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 16),
-        Text('Historial', style: theme.textTheme.titleSmall),
-        const SizedBox(height: 12),
-        for (final event in detail.events) _EventTile(event: event),
+          for (var i = 0; i < detail.events.length; i++)
+            TimelineEvent(
+              icon: _iconFor(detail.events[i].actor),
+              title: detail.events[i].label,
+              date: _fmtDate(detail.events[i].createdAt),
+              body: detail.events[i].body,
+              isLast: i == detail.events.length - 1,
+            ),
+        ],
       ],
     );
   }
-}
 
-class _InfoRow extends StatelessWidget {
-  final IconData icon;
-  final String text;
-
-  const _InfoRow({required this.icon, required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 16, color: Colors.grey),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text)),
-        ],
-      ),
-    );
-  }
-}
-
-class _EventTile extends StatelessWidget {
-  final MyRequestEvent event;
-
-  const _EventTile({required this.event});
-
-  IconData get _icon => switch (event.actor) {
-    'you' => Icons.person_outline,
-    'assistant' => Icons.smart_toy_outlined,
-    'staff' => Icons.support_agent,
-    _ => Icons.info_outline,
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isStaff = event.actor == 'staff';
-    final background = isStaff
-        ? scheme.primaryContainer
-        : scheme.surfaceContainerHighest;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CircleAvatar(
-            radius: 16,
-            backgroundColor: background,
-            child: Icon(_icon, size: 18),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  event.label,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                if (event.body != null && event.body!.isNotEmpty)
-                  Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(top: 6),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: background,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(event.body!),
-                  ),
-                const SizedBox(height: 4),
-                Text(
-                  formatDateTime(event.createdAt),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  IconData _iconFor(String actor) => switch (actor) {
+        'you' => PuntoIcons.user,
+        'assistant' => PuntoIcons.chat,
+        'staff' => PuntoIcons.support,
+        _ => PuntoIcons.check,
+      };
 }
